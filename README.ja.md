@@ -129,13 +129,14 @@ GitHubの **Add file → Upload files** から追加できます。記事本文�
 
 記事同士をリンクする場合は、`[Another post](other-post.html)` のように、生成後のファイル名を指定してください。
 
-## 生成ファイルとJSON
+## 生成ファイル・RSS・JSON
 
 ```text
 dist/
 ├── index.html                 # 記事一覧
 ├── theme.css                  # 選択したテーマと共通スタイル
 ├── .nojekyll
+├── rss.xml                    # RSS 2.0フィード（公開URLを指定した場合）
 ├── posts.json                 # 記事の概要一覧（本文なし）
 ├── posts/
 │   ├── hello-world.html        # 記事ページ
@@ -145,6 +146,14 @@ dist/
 ```
 
 `dist/` は自動生成し、Gitの管理対象から除外しています。GitHub Actionsも同じビルドコマンドを使い、このフォルダの中身だけを公開します。
+
+### RSSで購読する
+
+GitHub Pagesに公開すると、ブログの公開URLの直下に `rss.xml` が生成されます。トップページの **RSS feed** リンクから購読できます。記事一覧と同じ順序で公開記事が並び、タイトル、設定されている場合は概要、公開日、記事の絶対URLが含まれます。リポジトリのサブパスやカスタムドメインを含む公開URLは、GitHub Pagesから自動で取得します。
+
+ローカルや別のホスティング先でRSSを生成する場合は、`python scripts/build.py --site-url https://example.com/my-blog/` のようにブログの公開URLを指定してください。URLを指定しないローカルビルドでは、RSSフィードの生成を省略します。
+
+### JSON
 
 JSONは他のWebサイトやアプリからも利用できます。
 

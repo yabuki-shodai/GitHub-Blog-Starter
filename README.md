@@ -129,13 +129,14 @@ PNG, JPEG, GIF, WebP, and AVIF files in published articles' folders are copied i
 
 Link to another article with its generated filename, such as `[Another post](other-post.html)`.
 
-## Generated output and JSON
+## Generated output, RSS, and JSON
 
 ```text
 dist/
 ├── index.html                 # Article index
 ├── theme.css                  # Selected theme and shared styles
 ├── .nojekyll
+├── rss.xml                    # RSS 2.0 feed (when a public URL is supplied)
 ├── posts.json                 # Article summaries, without bodies
 ├── posts/
 │   ├── hello-world.html        # Article page
@@ -145,6 +146,14 @@ dist/
 ```
 
 `dist/` is generated and ignored by Git. GitHub Actions runs the same build command and publishes only this directory.
+
+### Subscribe via RSS
+
+GitHub Pages deployments generate `rss.xml` at the blog's public URL. Use the **RSS feed** link on the blog's home page to subscribe. The feed includes published posts in the same order as the article list, with their titles, summaries when provided, publication dates, and absolute article links. The deployment supplies the public URL automatically, including any repository subpath or custom domain.
+
+To generate the feed locally or for another host, pass the site's public base URL, for example `python scripts/build.py --site-url https://example.com/my-blog/`. Local builds without a URL skip the feed.
+
+### JSON
 
 Other websites and applications can consume the JSON:
 

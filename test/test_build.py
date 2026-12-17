@@ -4,6 +4,7 @@ import unittest
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
+from xml.etree import ElementTree as ET
 
 from scripts.build import build, parse_post, render_blog, DEFAULT_SITE, THEMES
 
@@ -113,6 +114,40 @@ class BuildTests(unittest.TestCase):
                 (root / "posts" / f"{slug}.md").write_text(article().replace("2026-10-31", day), encoding="utf-8")
             self.assertEqual([post["slug"] for post in build(root)], ["a", "b", "c"])
 
+    def test_rss_uses_public_urls_and_includes_only_published_posts(self):
+        with tempfile.TemporaryDirectory(prefix="git-cms-") as directory:
+            root = Path(directory)
+            posts = root / "posts"
+            posts.mkdir()
+            summary = "description: '日本語 & <b>概要</b>'\n"
+            (posts / "older.md").write_text(article().replace("2026-10-31", "2026-10-30"), encoding="utf-8")
+            (posts / "latest.md").write_text(article(extra=summary), encoding="utf-8")
+            (posts / "draft.md").write_text(article(True), encoding="utf-8")
+            output = root / "dist"
+            for site_url in ["https://example.com/my-fork", "https://example.com/"]:
+                with self.subTest(site_url=site_url):
+                    build(root, site_url=site_url)
+                    feed = ET.parse(output / "rss.xml").getroot()
+                    self.assertEqual(feed.attrib["version"], "2.0")
+                    base = site_url.rstrip("/") + "/"
+                    channel = feed.find("channel")
+                    self.assertEqual(channel.findtext("link"), base)
+                    self_link = channel.find("{http://www.w3.org/2005/Atom}link")
+                    self.assertEqual(self_link.attrib["href"], base + "rss.xml")
+                    items = channel.findall("item")
+                    self.assertEqual([item.findtext("link") for item in items], [
+                        base + "posts/latest.html", base + "posts/older.html",
+                    ])
+                    latest = items[0]
+                    self.assertEqual(latest.findtext("guid"), latest.findtext("link"))
+                    self.assertEqual(latest.findtext("title"), "テスト")
+                    self.assertEqual(latest.findtext("description"), "日本語 &amp; &lt;b&gt;概要&lt;/b&gt;")
+                    self.assertEqual(latest.findtext("pubDate"), "Sat, 31 Oct 2026 00:00:00 GMT")
+                    self.assertEqual(latest.findtext("category"), "日記")
+            (posts / "latest.md").write_text(article(True), encoding="utf-8")
+            build(root, site_url="https://example.com/")
+            self.assertEqual(len(ET.parse(output / "rss.xml").findall("channel/item")), 1)
+
     def test_html_renders_markdown_and_escapes_metadata_and_raw_html(self):
         post = parse_post(article(), "hello")
         post["title"] = '<script>alert("title")</script>'
@@ -190,7 +225,7 @@ class BuildTests(unittest.TestCase):
                 (root / "config/site.yaml").write_text(
                     f'theme: {theme}\ntitle: 私のブログ\ndescription: ブログ全体の説明\nheadline: "自分の見出し\\n2行目"\n', encoding="utf-8"
                 )
-                build(root)
+                build(root, site_url="https://example.com/my-fork")
                 output = root / "dist"
                 snapshots.append({str(p.relative_to(output)): p.read_bytes() for p in output.rglob("*.json")})
                 styles.append((output / "theme.css").read_text(encoding="utf-8"))
@@ -213,6 +248,11 @@ class BuildTests(unittest.TestCase):
                 for name in ["index.html", "posts/hello.html"]:
                     html = (output / name).read_text(encoding="utf-8")
                     self.assertIn("私のブログ", html)
+                    prefix = "../" if name.startswith("posts/") else ""
+                    self.assertIn(
+                        f'<link rel="alternate" type="application/rss+xml" title="私のブログ" href="{prefix}rss.xml">',
+                        html,
+                    )
                     links = Links()
                     links.feed(html)
                     for base in ["https://example.com/", "https://example.com/my-fork/"]:

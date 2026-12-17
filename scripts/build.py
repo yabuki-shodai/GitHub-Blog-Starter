@@ -1,15 +1,19 @@
-"""Build a static blog, JSON feeds, and images from Markdown posts."""
+"""Build a static blog, JSON, RSS, and images from Markdown posts."""
 
+import argparse
 import json
 import re
 import shutil
 import sys
-from datetime import date
+from datetime import date, datetime, time, timezone
+from email.utils import format_datetime
 from html import escape
 from html.parser import HTMLParser
 from itertools import groupby
 from pathlib import Path
 from string import Template
+from urllib.parse import urlsplit
+from xml.etree import ElementTree as ET
 
 import yaml
 from markdown_it import MarkdownIt
@@ -44,6 +48,7 @@ ArticleLoader.add_implicit_resolver(
 )
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"}
+RSS_FILE = "rss.xml"
 THEME = Path(__file__).resolve().parent.parent / "theme"
 THEMES = {"literary", "notebook", "newspaper"}
 DEFAULT_SITE = {
@@ -130,7 +135,46 @@ def load_site(root):
     return settings
 
 
-def render_blog(posts, site):
+def render_rss(posts, site, site_url):
+    url = urlsplit(site_url)
+    if (
+        url.scheme not in {"http", "https"}
+        or not url.hostname
+        or url.username is not None
+        or re.search(r"[\s?#\\<>\x00-\x1f\x7f]", site_url)
+    ):
+        raise ValueError("The site URL must be an absolute HTTP(S) URL without credentials, a query, or a fragment")
+    base = url.geturl().rstrip("/") + "/"
+    atom_namespace = "http://www.w3.org/2005/Atom"
+    rss = ET.Element("rss", {"version": "2.0", "xmlns:atom": atom_namespace})
+    channel = ET.SubElement(rss, "channel")
+
+    def text_element(parent, tag, value):
+        # YAML can contain escaped characters that XML 1.0 cannot represent.
+        ET.SubElement(parent, tag).text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", "", value)
+
+    text_element(channel, "title", site["title"])
+    text_element(channel, "link", base)
+    text_element(channel, "description", site["description"])
+    ET.SubElement(channel, "atom:link", href=base + RSS_FILE, rel="self", type="application/rss+xml")
+    for post in posts:
+        item = ET.SubElement(channel, "item")
+        link = f'{base}posts/{post["slug"]}.html'
+        published = datetime.combine(date.fromisoformat(post["publishedAt"]), time(), tzinfo=timezone.utc)
+        text_element(item, "title", post["title"])
+        text_element(item, "link", link)
+        text_element(item, "guid", link)
+        text_element(item, "pubDate", format_datetime(published, usegmt=True))
+        if post["description"]:
+            text_element(item, "description", escape(post["description"], quote=False))
+        for tag in post["tags"]:
+            text_element(item, "category", tag)
+
+    ET.indent(rss)
+    return ET.tostring(rss, encoding="unicode", xml_declaration=True) + "\n"
+
+
+def render_blog(posts, site, *, rss_enabled=False):
     theme = site.get("theme", "literary")
     if theme not in THEMES:
         raise ValueError("theme must be literary, notebook, or newspaper")
@@ -162,6 +206,11 @@ def render_blog(posts, site):
             skip_label=labels["skip"],
             navigation_label=labels["navigation"],
             edition_date=edition_date,
+            rss_discovery=(
+                f'\n  <link rel="alternate" type="application/rss+xml" title="{escape(site["title"], quote=True)}"'
+                f' href="{prefix}{RSS_FILE}">'
+                if rss_enabled else ""
+            ),
         )
 
     def tags(post):
@@ -228,6 +277,8 @@ def render_blog(posts, site):
         else:
             listing = empty
         content = '<h1 class="front-label">Front page</h1>' + listing
+    if rss_enabled:
+        content += f'<p><a href="{RSS_FILE}">RSS feed</a></p>'
     files = {"index.html": page(site["title"], site["description"], content)}
     for post in posts:
         content = (
@@ -314,7 +365,7 @@ def write_json(file, value):
     file.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def build(root=None):
+def build(root=None, *, site_url=None):
     root = Path.cwd() if root is None else Path(root)
     site = load_site(root)
     posts = []
@@ -337,7 +388,9 @@ def build(root=None):
         images.extend(collect_images(assets / post["slug"], Path("assets") / post["slug"]))
     posts.sort(key=lambda post: post["slug"])
     posts.sort(key=lambda post: post["publishedAt"], reverse=True)
-    pages = render_blog(posts, site)
+    pages = render_blog(posts, site, rss_enabled=bool(site_url))
+    if site_url:
+        pages[RSS_FILE] = render_rss(posts, site, site_url)
     # Validate all inputs and templates before replacing previous output.
     output = root / "dist"
     if output.is_symlink():
@@ -359,8 +412,11 @@ def build(root=None):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--site-url", help="Public base URL to use when generating the RSS feed")
+    args = parser.parse_args()
     try:
-        print(f"Built {len(build())} post(s) in dist/")
+        print(f"Built {len(build(site_url=args.site_url))} post(s) in dist/")
     except (OSError, ValueError, yaml.YAMLError) as error:
         print(error, file=sys.stderr)
         sys.exit(1)
